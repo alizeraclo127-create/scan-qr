@@ -810,7 +810,7 @@ function ticketCanvasPaper(t){
 }
 function downloadPdfPaper(list, ev){
   const doc=new window.jspdf.jsPDF({unit:"mm",format:"a4",orientation:"landscape"});
-  const PW=297, PH=210, m=6, g=6, cols=3, r=(tplEl.naturalHeight||tplEl.height)/(tplEl.naturalWidth||tplEl.width);
+  const PW=297, PH=210, m=5, g=2, cols=3, r=(tplEl.naturalHeight||tplEl.height)/(tplEl.naturalWidth||tplEl.width);
   let tw=(PW-2*m-(cols-1)*g)/cols, th=tw*r; if(th>PH-2*m){ th=PH-2*m; tw=th/r; }
   const rows=Math.max(1,Math.floor((PH-2*m+g)/(th+g))), per=cols*rows;
   const ox=(PW-cols*tw-(cols-1)*g)/2, oy=(PH-rows*th-(rows-1)*g)/2, z=tplZone;
