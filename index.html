@@ -336,6 +336,8 @@ details[open] summary::after{content:"–"}
       <select id="filter" style="flex:1 1 120px"><option value="all">Tous</option><option value="in">Entrés</option><option value="wait">Attendus</option><option value="blocked">Annulés</option></select>
     </div>
     <div class="row">
+      <input id="pdfFrom" type="number" min="1" inputmode="numeric" placeholder="PDF du n°" aria-label="PDF à partir du numéro" style="flex:0 1 110px;width:110px;padding:8px 10px">
+      <input id="pdfTo" type="number" min="1" inputmode="numeric" placeholder="au n°" aria-label="PDF jusqu'au numéro" style="flex:0 1 90px;width:90px;padding:8px 10px">
       <button class="btn small" id="pdfBtn" type="button">Planche PDF à imprimer</button>
       <button class="btn small" id="exportBtn" type="button">Exporter en CSV</button>
       <button class="btn small" id="refreshBtn" type="button">Actualiser</button>
@@ -343,10 +345,11 @@ details[open] summary::after{content:"–"}
     </div>
     <div class="card list" id="list"></div>
     <form class="card panel" id="blockForm" autocomplete="off">
-      <strong>Billets volés ou perdus</strong>
-      <p class="muted" style="margin:0">Indiquez une plage de numéros : ces billets seront refusés dès le premier scan (« Billet annulé »). Vous pouvez les rétablir à tout moment.</p>
+      <strong>Annuler ou supprimer une plage de billets</strong>
+      <p class="muted" style="margin:0">Indiquez une plage de numéros. <b>Annuler</b> : les billets restent dans la liste mais sont refusés dès le premier scan (« Billet annulé ») ; vous pouvez les rétablir. <b>Supprimer</b> : les billets sont effacés définitivement (refusés comme « QR code non valide ») ; si ce sont les derniers numéros, la numérotation reprendra à partir de là.</p>
       <div class="row"><input id="blkFrom" type="number" min="1" inputmode="numeric" placeholder="Du n°" style="flex:1 1 90px"><input id="blkTo" type="number" min="1" inputmode="numeric" placeholder="Au n°" style="flex:1 1 90px"></div>
       <div class="row"><button class="btn small danger" id="blkBtn" type="submit" style="flex:1 1 160px">Annuler ces billets</button><button class="btn small" id="unblkBtn" type="button" style="flex:1 1 160px">Rétablir ces billets</button></div>
+      <div class="row"><button class="btn small danger" id="delRangeBtn" type="button" style="flex:1 1 160px">Supprimer définitivement ces billets</button></div>
     </form>
     <form class="card panel" id="ecodeForm" autocomplete="off">
       <strong>Code de cet événement</strong>
@@ -387,7 +390,7 @@ let evImg = null, evImgEl = null;
 const ls = { get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }, set(k,v){ try{ v==null?localStorage.removeItem(k):localStorage.setItem(k,v); }catch(e){} } };
 
 /* ---------- API ---------- */
-const EVF = new Set(["list_tickets","create_tickets","delete_event","scan","stats","set_used","delete_ticket","get_event_image","set_event_image","get_event_template","set_event_template","set_event_template_zone","block_range"]);
+const EVF = new Set(["list_tickets","create_tickets","delete_event","scan","stats","set_used","delete_ticket","get_event_image","set_event_image","get_event_template","set_event_template","set_event_template_zone","block_range","delete_range"]);
 let ecodes = {}; try{ ecodes = JSON.parse(ls.get("sq-ecodes")||"{}")||{}; }catch(e){ ecodes = {}; }
 function ecodeFor(id){ return (id && ecodes[id]) || null; }
 function setEcode(id, c){ if(!id) return; if(c) ecodes[id]=c; else delete ecodes[id]; ls.set("sq-ecodes", JSON.stringify(ecodes)); }
@@ -588,7 +591,19 @@ $("#search").addEventListener("input",render);
 $("#filter").addEventListener("change",render);
 $("#refreshBtn").addEventListener("click",loadTickets);
 let blkArm=0;
-function blkReset(){ blkArm=0; $("#blkBtn").textContent="Annuler ces billets"; }
+let delArm=0;
+function blkReset(){ blkArm=0; $("#blkBtn").textContent="Annuler ces billets"; delArm=0; $("#delRangeBtn").textContent="Supprimer définitivement ces billets"; }
+async function deleteRange(){
+  const a=parseInt($("#blkFrom").value,10), b=parseInt($("#blkTo").value||$("#blkFrom").value,10);
+  if(!currentId){ toast("Choisissez un événement."); return; }
+  if(!(a>=1) || !(b>=a)){ toast("Indiquez une plage : du n° … au n° …"); return; }
+  const n=tickets.filter(t=>t.num>=a && t.num<=b).length;
+  if(!n){ toast("Aucun billet dans cette plage."); return; }
+  const used=tickets.filter(t=>t.num>=a && t.num<=b && t.used_at).length;
+  if(!delArm){ blkReset(); delArm=Date.now(); $("#delRangeBtn").textContent="Confirmer : supprimer DÉFINITIVEMENT "+n+" billet(s), n° "+a+" à "+b+(used?" (dont "+used+" déjà entrés)":""); setTimeout(()=>{ if(delArm && Date.now()-delArm>=8000) blkReset(); },8100); return; }
+  blkReset();
+  try{ const k=await rpc("delete_range",{p_pin:pin,p_event:currentId,p_from:a,p_to:b}); toast(k+" billet(s) supprimé(s) définitivement"); await loadTickets(); }catch(e){ toast(errMsg(e)); }
+}
 async function blockRange(block){
   const a=parseInt($("#blkFrom").value,10), b=parseInt($("#blkTo").value||$("#blkFrom").value,10);
   if(!currentId){ toast("Choisissez un événement."); return; }
@@ -603,6 +618,7 @@ async function blockRange(block){
 }
 $("#blockForm").addEventListener("submit",e=>{ e.preventDefault(); blockRange(true); });
 $("#unblkBtn").addEventListener("click",()=>{ blkReset(); blockRange(false); });
+$("#delRangeBtn").addEventListener("click",deleteRange);
 ["#blkFrom","#blkTo"].forEach(s=>$(s).addEventListener("input",blkReset));
 const pendingDelete={};
 $("#list").addEventListener("click", async e=>{
@@ -846,7 +862,7 @@ function downloadPdfPaper(list, ev){
     doc.addImage(qrCanvas(t.code,10,1,t.num).toDataURL("image/png"),"PNG",x+z.x*tw+(zw-s)/2,y+z.y*th+(zh-s)/2,s,s);
   });
   lines(((sorted.length-1)%per)+1);
-  doc.save("billets-papier-"+slug(ev?ev.name:"evenement")+".pdf");
+  doc.save(pdfName("billets-papier",ev,list));
 }
 
 /* ---------- QR drawing / export ---------- */
@@ -926,7 +942,7 @@ function downloadPdf(list){
     doc.setFont("helvetica","normal"); doc.setFontSize(6); doc.setTextColor(91,97,108);
     doc.text((t.cat||"Standard").toUpperCase()+" - une seule entrée", x+cw/2, y+ch-2.5, {align:"center"});
   });
-  doc.save("qr-"+slug(ev?ev.name:"evenement")+".pdf");
+  doc.save(pdfName("qr",ev,list));
 }
 function perPage(){ return 1; }
 function downloadPdfImg(list, ev){
@@ -943,9 +959,16 @@ function downloadPdfImg(list, ev){
     const top=y+4*s+ih, qy=top+0.5*s;
     doc.addImage(qrCanvas(t.code,12,1,t.num).toDataURL("image/png"),"PNG",x+(cw-qs)/2,qy,qs,qs);
   });
-  doc.save("billets-"+slug(ev?ev.name:"evenement")+".pdf");
+  doc.save(pdfName("billets-electroniques",ev,list));
 }
-$("#pdfBtn").addEventListener("click",()=>downloadPdf(tickets.filter(t=>!t.blocked_at)));
+function pdfName(kind,ev,list){ const nums=list.map(t=>t.num), d=new Date(), p2=x=>String(x).padStart(2,"0");
+  return kind+"-"+slug(ev?ev.name:"evenement")+"-n"+Math.min(...nums)+"-"+Math.max(...nums)+"-"+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+"h"+p2(d.getMinutes())+".pdf"; }
+$("#pdfBtn").addEventListener("click",()=>{
+  const a=parseInt($("#pdfFrom").value,10), b=parseInt($("#pdfTo").value,10);
+  let list=tickets.filter(t=>!t.blocked_at);
+  if(a>=1||b>=1){ const lo=a>=1?a:1, hi=b>=1?b:Infinity; if(hi<lo){ toast("Plage PDF invalide : le 2e numéro doit être plus grand."); return; } list=list.filter(t=>t.num>=lo&&t.num<=hi); if(!list.length){ toast("Aucun billet dans cette plage."); return; } }
+  downloadPdf(list);
+});
 $("#exportBtn").addEventListener("click",()=>{
   const ev=current(); if(!ev) return;
   const lines=[["Événement","N°","Nom","Code","Type","Catégorie","Statut","Heure d'entrée"]].concat(
